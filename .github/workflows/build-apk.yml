@@ -18,69 +18,124 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
 
-      - name: Setup Java 21
+      - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
-      - name: Accept Android SDK licenses
+      - name: Verify Android SDK & accept licenses
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then
-            echo "Using preinstalled ANDROID_HOME=$ANDROID_HOME"
-          elif [ -d "/usr/local/lib/android/sdk" ]; then
-            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          if [ -d "$SDK_DIR/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+            SDKMGR="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMGR="$(command -v sdkmanager)"
+          else
+            SDKMGR=""
           fi
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          if [ -n "$SDKMGR" ]; then
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/platforms/android-34" ] || [ ! -d "$SDK_DIR/build-tools/34.0.0" ]; then
+              "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+            fi
+          fi
+          ls -la "$SDK_DIR/platforms" || true
 
-      - name: Install dependencies & build web app
+      - name: Prepare isolated Capacitor 6 Android workspace
         run: |
-          npm install --legacy-peer-deps
-          npm run build
+          rm -rf /tmp/schoolnex-apk
+          mkdir -p /tmp/schoolnex-apk/www
 
-      - name: Add & sync Capacitor 7 Android project
+          cat > /tmp/schoolnex-apk/package.json << 'EOF'
+          {
+            "name": "schoolnex-android",
+            "private": true,
+            "version": "1.0.0"
+          }
+          EOF
+
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            cfg.webDir = "www";
+            fs.writeFileSync("/tmp/schoolnex-apk/capacitor.config.json", JSON.stringify(cfg, null, 2));
+          '
+
+          cat > /tmp/schoolnex-apk/www/index.html << 'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>SCHOOLNEX</title>
+              <style>
+                body { margin: 0; font-family: system-ui, sans-serif; background: #0B1220; color: #F8FAFC; min-height: 100vh; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; box-sizing: border-box; }
+                .card { max-width: 360px; }
+                h1 { font-size: 24px; margin: 0 0 8px; }
+                p { font-size: 14px; color: #94A3B8; margin: 0 0 20px; line-height: 1.5; }
+                a { display: inline-block; background: #2563EB; color: #fff; text-decoration: none; padding: 12px 22px; border-radius: 10px; font-weight: 600; font-size: 14px; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>SCHOOLNEX</h1>
+                <p>Connecting to VidyaSagar International Academy. Check your internet connection and tap below to retry.</p>
+                <a href="https://ais-pre-5jpishrimnafh3xlhlvu3x-302899918491.asia-southeast1.run.app">Retry Connection</a>
+              </div>
+            </body>
+          </html>
+          EOF
+
+      - name: Initialize Capacitor Android project
+        working-directory: /tmp/schoolnex-apk
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          rm -rf android
+          npm install --no-audit --no-fund @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
-      - name: Replace Android launcher icons cleanly (avoid duplicate resources)
+      - name: Apply SCHOOLNEX Android app icons cleanly
         run: |
-          if [ -f public/pwa-192x192.png ]; then
-            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
-            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          ICON_SRC="$GITHUB_WORKSPACE/public/pwa-192x192.png"
+          if [ -f "$ICON_SRC" ]; then
+            rm -f /tmp/schoolnex-apk/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            rm -f /tmp/schoolnex-apk/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
             for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-              TARGET="android/app/src/main/res/$dir"
+              TARGET="/tmp/schoolnex-apk/android/app/src/main/res/$dir"
               mkdir -p "$TARGET"
               rm -f "$TARGET"/ic_launcher.webp "$TARGET"/ic_launcher_round.webp "$TARGET"/ic_launcher_foreground.webp
               rm -f "$TARGET"/ic_launcher.png "$TARGET"/ic_launcher_round.png "$TARGET"/ic_launcher_foreground.png
-              cp public/pwa-192x192.png "$TARGET/ic_launcher.png"
-              cp public/pwa-192x192.png "$TARGET/ic_launcher_round.png"
+              cp "$ICON_SRC" "$TARGET/ic_launcher.png"
+              cp "$ICON_SRC" "$TARGET/ic_launcher_round.png"
             done
           fi
 
-      - name: Build installable Android APK
-        working-directory: android
+      - name: Compile Android APK with Gradle
+        working-directory: /tmp/schoolnex-apk/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Copy APK artifact
+      - name: Stage APK for release
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk SCHOOLNEX-VidyaSagar.apk
-          ls -lh SCHOOLNEX-VidyaSagar.apk
+          cp /tmp/schoolnex-apk/android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/SCHOOLNEX-VidyaSagar.apk"
+          ls -lh "$GITHUB_WORKSPACE/SCHOOLNEX-VidyaSagar.apk"
 
-      - name: Upload APK as workflow artifact
+      - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: SCHOOLNEX-VidyaSagar-APK
           path: SCHOOLNEX-VidyaSagar.apk
+          if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -90,6 +145,9 @@ jobs:
           name: SCHOOLNEX Android APK (v1.0.${{ github.run_number }})
           body: |
             Installable Android APK for **SCHOOLNEX — VidyaSagar International Academy**.
-            Download `SCHOOLNEX-VidyaSagar.apk` below and open it on your Android phone to install.
+
+            **How to install:**
+            1. Download `SCHOOLNEX-VidyaSagar.apk` below.
+            2. Tap the downloaded file on your Android device and allow installation if prompted.
           files: SCHOOLNEX-VidyaSagar.apk
           make_latest: 'true'
