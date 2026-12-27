@@ -2,13 +2,13 @@ name: Build Android APK & Release
 
 on:
   push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  CI: 'true'
 
 jobs:
   build-apk:
@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -29,28 +29,39 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then
+            echo "Using preinstalled ANDROID_HOME=$ANDROID_HOME"
+          elif [ -d "/usr/local/lib/android/sdk" ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          fi
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       - name: Install dependencies & build web app
         run: |
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Initialize Capacitor Android project
+      - name: Add & sync Capacitor 7 Android project
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          rm -rf android
           npx cap add android
           npx cap sync android
 
-      - name: Copy SCHOOLNEX Android launcher icons
+      - name: Replace Android launcher icons cleanly (avoid duplicate resources)
         run: |
-          if [ -f public/pwa-512x512.png ]; then
+          if [ -f public/pwa-192x192.png ]; then
+            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
             for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-              mkdir -p "android/app/src/main/res/$dir"
-              cp public/pwa-192x192.png "android/app/src/main/res/$dir/ic_launcher.png"
-              cp public/pwa-192x192.png "android/app/src/main/res/$dir/ic_launcher_round.png"
-              cp public/pwa-maskable-512x512.png "android/app/src/main/res/$dir/ic_launcher_foreground.png"
+              TARGET="android/app/src/main/res/$dir"
+              mkdir -p "$TARGET"
+              rm -f "$TARGET"/ic_launcher.webp "$TARGET"/ic_launcher_round.webp "$TARGET"/ic_launcher_foreground.webp
+              rm -f "$TARGET"/ic_launcher.png "$TARGET"/ic_launcher_round.png "$TARGET"/ic_launcher_foreground.png
+              cp public/pwa-192x192.png "$TARGET/ic_launcher.png"
+              cp public/pwa-192x192.png "$TARGET/ic_launcher_round.png"
             done
           fi
 
@@ -60,12 +71,12 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare APK release file
+      - name: Copy APK artifact
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk SCHOOLNEX-VidyaSagar.apk
           ls -lh SCHOOLNEX-VidyaSagar.apk
 
-      - name: Upload APK workflow artifact
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: SCHOOLNEX-VidyaSagar-APK
@@ -74,10 +85,11 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: v1.0.${{ github.run_number }}
           name: SCHOOLNEX Android APK (v1.0.${{ github.run_number }})
           body: |
             Installable Android APK for **SCHOOLNEX — VidyaSagar International Academy**.
-            Download `SCHOOLNEX-VidyaSagar.apk` below and open it on your Android device to install.
+            Download `SCHOOLNEX-VidyaSagar.apk` below and open it on your Android phone to install.
           files: SCHOOLNEX-VidyaSagar.apk
-          make_latest: true
+          make_latest: 'true'
