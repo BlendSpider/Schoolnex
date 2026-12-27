@@ -1,0 +1,14 @@
+{
+  "appId": "com.schoolnex.vidyasagar",
+  "appName": "SCHOOLNEX",
+  "webDir": "dist",
+  "server": {
+    "url": "https://ais-pre-5jpishrimnafh3xlhlvu3x-302899918491.asia-southeast1.run.app",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0B1220"
+  }
+}
