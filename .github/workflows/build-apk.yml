@@ -18,6 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
@@ -50,10 +55,19 @@ jobs:
           fi
           ls -la "$SDK_DIR/platforms" || true
 
-      - name: Prepare isolated Capacitor 6 Android workspace
+      - name: Build SCHOOLNEX web bundle with Bun
+        run: |
+          bun install
+          bun run build
+          test -f dist/index.html
+          rm -rf dist/assets/aistudio
+          ls -lh dist/
+
+      - name: Prepare isolated Capacitor 6 Android workspace (offline bundled app)
         run: |
           rm -rf /tmp/schoolnex-apk
           mkdir -p /tmp/schoolnex-apk/www
+          cp -r "$GITHUB_WORKSPACE/dist/." /tmp/schoolnex-apk/www/
 
           cat > /tmp/schoolnex-apk/package.json << 'EOF'
           {
@@ -67,33 +81,11 @@ jobs:
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
             cfg.webDir = "www";
+            cfg.server = { androidScheme: "https" };
             fs.writeFileSync("/tmp/schoolnex-apk/capacitor.config.json", JSON.stringify(cfg, null, 2));
           '
 
-          cat > /tmp/schoolnex-apk/www/index.html << 'EOF'
-          <!doctype html>
-          <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>SCHOOLNEX</title>
-              <style>
-                body { margin: 0; font-family: system-ui, sans-serif; background: #0B1220; color: #F8FAFC; min-height: 100vh; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; box-sizing: border-box; }
-                .card { max-width: 360px; }
-                h1 { font-size: 24px; margin: 0 0 8px; }
-                p { font-size: 14px; color: #94A3B8; margin: 0 0 20px; line-height: 1.5; }
-                a { display: inline-block; background: #2563EB; color: #fff; text-decoration: none; padding: 12px 22px; border-radius: 10px; font-weight: 600; font-size: 14px; }
-              </style>
-            </head>
-            <body>
-              <div class="card">
-                <h1>SCHOOLNEX</h1>
-                <p>Connecting to VidyaSagar International Academy. Check your internet connection and tap below to retry.</p>
-                <a href="https://ais-pre-5jpishrimnafh3xlhlvu3x-302899918491.asia-southeast1.run.app">Retry Connection</a>
-              </div>
-            </body>
-          </html>
-          EOF
+          cat /tmp/schoolnex-apk/capacitor.config.json
 
       - name: Initialize Capacitor Android project
         working-directory: /tmp/schoolnex-apk
@@ -102,20 +94,26 @@ jobs:
           npx cap add android
           npx cap sync android
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          test -f android/app/src/main/assets/public/index.html
 
-      - name: Apply SCHOOLNEX Android app icons cleanly
+      - name: Apply SCHOOLNEX Android launcher icons cleanly
         run: |
-          ICON_SRC="$GITHUB_WORKSPACE/public/pwa-192x192.png"
-          if [ -f "$ICON_SRC" ]; then
-            rm -f /tmp/schoolnex-apk/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
-            rm -f /tmp/schoolnex-apk/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          ICON_192="$GITHUB_WORKSPACE/public/pwa-192x192.png"
+          ICON_512="$GITHUB_WORKSPACE/public/pwa-512x512.png"
+          if [ -f "$ICON_192" ]; then
+            rm -rf /tmp/schoolnex-apk/android/app/src/main/res/mipmap-anydpi-v26
             for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
               TARGET="/tmp/schoolnex-apk/android/app/src/main/res/$dir"
               mkdir -p "$TARGET"
               rm -f "$TARGET"/ic_launcher.webp "$TARGET"/ic_launcher_round.webp "$TARGET"/ic_launcher_foreground.webp
               rm -f "$TARGET"/ic_launcher.png "$TARGET"/ic_launcher_round.png "$TARGET"/ic_launcher_foreground.png
-              cp "$ICON_SRC" "$TARGET/ic_launcher.png"
-              cp "$ICON_SRC" "$TARGET/ic_launcher_round.png"
+              if [ "$dir" = "mipmap-xxxhdpi" ] && [ -f "$ICON_512" ]; then
+                cp "$ICON_512" "$TARGET/ic_launcher.png"
+                cp "$ICON_512" "$TARGET/ic_launcher_round.png"
+              else
+                cp "$ICON_192" "$TARGET/ic_launcher.png"
+                cp "$ICON_192" "$TARGET/ic_launcher_round.png"
+              fi
             done
           fi
 
@@ -144,10 +142,11 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: SCHOOLNEX Android APK (v1.0.${{ github.run_number }})
           body: |
-            Installable Android APK for **SCHOOLNEX — VidyaSagar International Academy**.
+            Self-contained installable Android APK for **SCHOOLNEX — VidyaSagar International Academy**.
+            All screens, animations, Indian student portraits, INR advance fees, and local workspace data are bundled directly inside the APK so it opens immediately with zero web-page errors.
 
             **How to install:**
-            1. Download `SCHOOLNEX-VidyaSagar.apk` below.
-            2. Tap the downloaded file on your Android device and allow installation if prompted.
+            1. Uninstall any previous version of SCHOOLNEX on your phone.
+            2. Download `SCHOOLNEX-VidyaSagar.apk` below and tap to install.
           files: SCHOOLNEX-VidyaSagar.apk
           make_latest: 'true'
