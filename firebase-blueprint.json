@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user account and active tenant linkage",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "teacher", "student", "parent"] },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "schoolId", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "PII-isolated private contact information for a user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "email"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Multi-tenant school workspace record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "campus": { "type": "string", "maxLength": 160 },
+        "academicSession": { "type": "string", "maxLength": 40 },
+        "principalName": { "type": "string", "maxLength": 120 },
+        "attendanceThreshold": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SchoolWorkspaceState": {
+      "title": "School Workspace State",
+      "description": "Synchronized module state snapshot for a school workspace partition",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sectionKey": { "type": "string", "enum": ["directory", "academics", "finance", "operations", "automation"] },
+        "payload": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "ownerUid", "sectionKey", "payload", "updatedAt"]
+    },
+    "SchoolAuditEntry": {
+      "title": "School Audit Entry",
+      "description": "Immutable audit record for school workspace mutations",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "teacher", "student", "parent"] },
+        "module": { "type": "string", "maxLength": 60 },
+        "action": { "type": "string", "maxLength": 200 },
+        "target": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "actorUid", "actorName", "actorRole", "module", "action", "target", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Public profile metadata scoped strictly to the owning user or verified admin"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "UserPrivateInfo" },
+      "description": "Isolated PII document (email, phone) strictly accessible only to owner or verified admin"
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Trusted administrator lookup documents managed externally"
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "School" },
+      "description": "Tenant school profile document owned by ownerUid"
+    },
+    "/schools/{schoolId}/partitions/{sectionKey}": {
+      "schema": { "$ref": "SchoolWorkspaceState" },
+      "description": "Compact partitioned ERP records (directory, academics, finance, operations, automation) synced under tenant ownership"
+    },
+    "/schools/{schoolId}/auditLogs/{logId}": {
+      "schema": { "$ref": "SchoolAuditEntry" },
+      "description": "Immutable append-only audit trail for school actions"
+    }
+  }
+}

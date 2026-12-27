@@ -1,0 +1,194 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'jsingh998711@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSchoolOwner(schoolId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/schools/$(schoolId)) &&
+        get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'schoolId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'schoolId', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['admin', 'teacher', 'student', 'parent'] &&
+        data.schoolId is string && isValidId(data.schoolId);
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone']) &&
+        data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 200 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40));
+    }
+
+    function isValidSchool(data, schoolId) {
+      return data.keys().hasAll(['id', 'name', 'code', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'code', 'campus', 'academicSession', 'principalName', 'attendanceThreshold', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == schoolId && isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        (!('campus' in data) || (data.campus is string && data.campus.size() <= 160)) &&
+        (!('academicSession' in data) || (data.academicSession is string && data.academicSession.size() <= 40)) &&
+        (!('principalName' in data) || (data.principalName is string && data.principalName.size() <= 120)) &&
+        (!('attendanceThreshold' in data) || (data.attendanceThreshold is number && data.attendanceThreshold >= 50 && data.attendanceThreshold <= 98));
+    }
+
+    function isValidPartition(data, schoolId, sectionKey) {
+      return data.keys().hasAll(['schoolId', 'ownerUid', 'sectionKey', 'payload', 'updatedAt']) &&
+        data.keys().hasOnly(['schoolId', 'ownerUid', 'sectionKey', 'payload', 'updatedAt']) &&
+        data.schoolId is string && data.schoolId == schoolId && isValidId(data.schoolId) &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid) &&
+        data.sectionKey is string && data.sectionKey == sectionKey &&
+        data.sectionKey in ['directory', 'academics', 'finance', 'operations', 'automation'] &&
+        data.payload is map;
+    }
+
+    function isValidAuditEntry(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'target', 'createdAt']) &&
+        data.keys().hasOnly(['schoolId', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'target', 'createdAt']) &&
+        data.schoolId is string && data.schoolId == schoolId && isValidId(data.schoolId) &&
+        data.actorUid is string && data.actorUid == request.auth.uid && isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole in ['admin', 'teacher', 'student', 'parent'] &&
+        data.module is string && data.module.size() >= 1 && data.module.size() <= 60 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 200 &&
+        data.target is string && data.target.size() >= 1 && data.target.size() <= 120;
+    }
+
+    // Trusted admins lookup (read-only for self, locked from client writes)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Public user profile metadata (strictly owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolId', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isVerified() && isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidUserPrivateInfo(incoming());
+        allow update: if isVerified() && isValidId(userId) && isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) && (isOwner(userId) || isAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone']);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // Tenant School Document
+    match /schools/{schoolId} {
+      allow get: if isSignedIn() && isValidId(schoolId) && (
+        schoolId == 'school_' + request.auth.uid ||
+        (resource != null && existing().ownerUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(schoolId) &&
+        isValidSchool(incoming(), schoolId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(schoolId) &&
+        isValidSchool(incoming(), schoolId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'code', 'campus', 'academicSession', 'principalName', 'attendanceThreshold', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(schoolId);
+
+      // Partitioned workspace state (directory, academics, finance, operations, automation)
+      match /partitions/{sectionKey} {
+        allow get: if isSignedIn() && isValidId(schoolId) && isValidId(sectionKey) &&
+          (schoolId == 'school_' + request.auth.uid || isSchoolOwner(schoolId) || isAdmin());
+        allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+        allow create: if isVerified() && isValidId(schoolId) && isValidId(sectionKey) &&
+          isValidPartition(incoming(), schoolId, sectionKey) &&
+          (schoolId == 'school_' + request.auth.uid || isSchoolOwner(schoolId)) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(schoolId) && isValidId(sectionKey) &&
+          isValidPartition(incoming(), schoolId, sectionKey) &&
+          (existing().ownerUid == request.auth.uid || isSchoolOwner(schoolId) || isAdmin()) &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().sectionKey == existing().sectionKey &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(schoolId) && isValidId(sectionKey);
+      }
+
+      // Immutable append-only audit logs
+      match /auditLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(schoolId) && isValidId(logId) &&
+          (schoolId == 'school_' + request.auth.uid || isSchoolOwner(schoolId) || isAdmin());
+        allow list: if isSignedIn() && (schoolId == 'school_' + request.auth.uid || isSchoolOwner(schoolId) || isAdmin());
+        allow create: if isVerified() && isValidId(schoolId) && isValidId(logId) &&
+          isValidAuditEntry(incoming(), schoolId) &&
+          (schoolId == 'school_' + request.auth.uid || isSchoolOwner(schoolId) || isAdmin()) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

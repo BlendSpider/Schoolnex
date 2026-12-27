@@ -1,0 +1,6 @@
+{
+  "name": "SCHOOLNEX",
+  "description": "Enterprise AI School ERP, Education Management & Complete Automation Ecosystem uniting administration, academics, attendance, examinations, finance, communication, library, transport, and intelligent workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
